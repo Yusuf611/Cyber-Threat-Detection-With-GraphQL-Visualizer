@@ -283,66 +283,126 @@ st.sidebar.markdown("**Final Year Project**  \nYusuf Ejaz, Prakash Kumar, Anmol 
 # ========== PAGE 1: THREAT SCANNER ==========
 if page == "Threat Scanner":
     st.markdown("<div class='app-title'>🛡️ Unified Threat Scanner</div>", unsafe_allow_html=True)
-    st.markdown("<div class='muted'>Paste any URL, suspicious text, or SHA256 file hash – our local AI models will analyze it.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='muted'>Select a tab below to analyze URLs, text, or file hashes using local AI models.</div>", unsafe_allow_html=True)
 
-    user_input = st.text_area("Enter content to scan", height=150, placeholder="Example: https://suspicious-site.com\nor: You are worthless\nor: 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8")
+    tab_url, tab_text, tab_hash = st.tabs(["🌐 URL Scanner", "📝 Text Scanner", "🔑 File Hash Scanner"])
 
-    if st.button("🔎 Scan Now"):
-        if not user_input.strip():
-            st.warning("Please enter some content.")
-        else:
-            input_type = detect_input_type(user_input)
-            st.info(f"Detected input type: **{input_type.upper()}**")
-
-            if input_type == "url":
+    # ---------- URL Scanner Tab ----------
+    with tab_url:
+        st.markdown("### 🔍 Analyze a Suspicious URL")
+        st.markdown("Paste any URL (with or without http://) – the system extracts lexical features and uses a trained ML model to detect phishing/malicious pages.")
+        
+        url_input = st.text_area(
+            "URL to scan",
+            height=100,
+            placeholder="Example: https://suspicious-site.com/login\nor: paypal.com.verify-account.xyz",
+            key="url_input"
+        )
+        
+        if st.button("🔎 Scan URL", key="scan_url_btn"):
+            if not url_input.strip():
+                st.warning("Please enter a URL to scan.")
+            else:
                 if url_model is None:
-                    st.error("URL model not available.")
+                    st.error("URL model not available. Please check models directory.")
                 else:
-                    feats = extract_url_features(user_input)
+                    # Ensure URL has scheme for feature extraction (fallback)
+                    url_to_scan = url_input.strip()
+                    if not url_to_scan.startswith(('http://', 'https://')):
+                        url_to_scan = 'http://' + url_to_scan
+                    
+                    feats = extract_url_features(url_to_scan)
                     with st.expander("🔧 Extracted features (debug)"):
                         st.json(feats)
-                    result = scan_url(user_input)
+                    
+                    result = scan_url(url_to_scan)
                     if result:
                         color = "red" if result["is_malicious"] else "green"
                         verdict = "⚠️ MALICIOUS" if result["is_malicious"] else "✅ SAFE"
                         st.markdown(f"<div class='result-box'><h3 style='color:{color}; margin:0;'>{verdict}</h3><p>Threat Score: {result['confidence']*100:.0f}%</p></div>", unsafe_allow_html=True)
-                        with st.expander("📊 Why this decision?"):
+                        
+                        with st.expander("📊 Why this decision? (XAI)"):
                             try:
-                                explanation = explain_url(user_input)
+                                explanation = explain_url(url_to_scan)
                                 for feat, val in explanation:
                                     st.write(f"- **{feat}** → {val:.4f}")
-                            except:
-                                st.write("Explanation unavailable.")
-                        save_scan(DB_PATH, "URL", user_input, verdict, result["confidence"])
+                            except Exception as e:
+                                st.write(f"Explanation unavailable: {e}")
+                        
+                        # Save to history
+                        save_scan(DB_PATH, "URL", url_input.strip(), verdict, result["confidence"])
                     else:
-                        st.error("Scan failed.")
+                        st.error("Scan failed. Check model or input.")
 
-            elif input_type == "hash":
-                result = scan_hash(user_input)
-                color = "red" if result["is_malicious"] else "green"
-                verdict = "⚠️ MALICIOUS (known malware)" if result["is_malicious"] else "✅ UNKNOWN (not in local DB)"
-                st.markdown(f"<div class='result-box'><h3 style='color:{color}; margin:0;'>{verdict}</h3><p>Label: {result['label']}</p><p>Threat Score: {result['confidence']*100:.0f}%</p></div>", unsafe_allow_html=True)
-                save_scan(DB_PATH, "FileHash", user_input, verdict, result["confidence"])
-
-            else:  # text
-                if text_model is None:
-                    st.error("Text model not available.")
+    # ---------- Text Scanner Tab ----------
+    with tab_text:
+        st.markdown("### 📝 Analyze Suspicious Text")
+        st.markdown("Paste any message, email, or comment – the model detects harmful content like phishing, scams, or abusive language.")
+        
+        text_input = st.text_area(
+            "Text to analyze",
+            height=150,
+            placeholder="Example: You have won a lottery! Click here to claim your prize.\nor: Your account will be suspended unless you verify immediately.",
+            key="text_input"
+        )
+        
+        if st.button("🔎 Scan Text", key="scan_text_btn"):
+            if not text_input.strip():
+                st.warning("Please enter some text to analyze.")
+            else:
+                if text_model is None or tfidf is None:
+                    st.error("Text model or vectorizer not available.")
                 else:
-                    result = scan_text(user_input)
+                    result = scan_text(text_input)
                     if result:
                         color = "red" if result["is_malicious"] else "green"
                         verdict = f"⚠️ {result['label']}" if result["is_malicious"] else "✅ SAFE"
                         st.markdown(f"<div class='result-box'><h3 style='color:{color}; margin:0;'>{verdict}</h3><p>Threat Score: {result['confidence']*100:.0f}%</p></div>", unsafe_allow_html=True)
-                        with st.expander("🔍 Top influential words"):
+                        
+                        with st.expander("🔍 Top influential words (XAI)"):
                             try:
-                                tokens = top_text_tokens(tfidf, text_model, user_input)
+                                tokens = top_text_tokens(tfidf, text_model, text_input)
                                 for tok, score in tokens:
                                     st.write(f"- **{tok}** → {score:.4f}")
-                            except:
-                                st.write("Explanation unavailable.")
-                        save_scan(DB_PATH, "Text", user_input[:200], verdict, result["confidence"])
+                            except Exception as e:
+                                st.write(f"Explanation unavailable: {e}")
+                        
+                        # Save to history (truncate long text for display)
+                        save_scan(DB_PATH, "Text", text_input.strip()[:200], verdict, result["confidence"])
                     else:
                         st.error("Scan failed.")
+
+    # ---------- File Hash Scanner Tab ----------
+    with tab_hash:
+        st.markdown("### 🔑 File Hash Lookup (SHA256)")
+        st.markdown("Enter a SHA256 hash to check against our local malware database. Useful for verifying known malicious files.")
+        
+        hash_input = st.text_input(
+            "SHA256 hash",
+            placeholder="Example: 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+            key="hash_input"
+        )
+        
+        if st.button("🔎 Scan Hash", key="scan_hash_btn"):
+            if not hash_input.strip():
+                st.warning("Please enter a SHA256 hash.")
+            else:
+                # Basic validation (optional, but keeps user experience clean)
+                hash_value = hash_input.strip().lower()
+                if not re.fullmatch(r'[a-f0-9]{64}', hash_value):
+                    st.warning("Invalid hash format. Please enter a 64-character hexadecimal SHA256 hash.")
+                else:
+                    result = scan_hash(hash_value)
+                    color = "red" if result["is_malicious"] else "green"
+                    if result["is_malicious"]:
+                        verdict = f"⚠️ MALICIOUS (known malware: {result['label']})"
+                    else:
+                        verdict = "✅ UNKNOWN (not in local DB)"
+                    
+                    st.markdown(f"<div class='result-box'><h3 style='color:{color}; margin:0;'>{verdict}</h3><p>Threat Score: {result['confidence']*100:.0f}%</p></div>", unsafe_allow_html=True)
+                    
+                    # Save to history
+                    save_scan(DB_PATH, "FileHash", hash_value, verdict, result["confidence"])
 
 # ========== PAGE 2: HISTORY DASHBOARD ==========
 elif page == "History Dashboard":
